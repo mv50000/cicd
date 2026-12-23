@@ -18,7 +18,7 @@ contact a host, so it never false-positives on build jobs.
 
 ## Gate mode (v4, RK9-545)
 
-`build-and-deploy.yml@v4` with `deploy_transport: gate` (or a job that uses
+`build-and-deploy.yml@v4` or later with `deploy_transport: gate` (or a job that uses
 `actions/gated-deploy` directly) talks only to the server-side deploy-gate
 (verb contract v1: `deploy <tag>`, `health`, `rollback`, `status`). The gate
 key is a forced-command key, so the runner never gets a shell on the host.
@@ -48,13 +48,13 @@ key is a forced-command key, so the runner never gets a shell on the host.
   compose files; changes go through the operator runbook by hand until a
   validating sync verb exists.
 - **Manual rollback:** `rollback.yml` stays ssh-only. Gate consumers use their
-  own `workflow_dispatch` job calling `gated-deploy@v4` with `verb: rollback`.
+  own `workflow_dispatch` job calling `gated-deploy@v5` with `verb: rollback`.
 
 ## Enforcement
 - `scripts/check-deploy-labels.py <repo_dir>` — exit 1 on violation.
 - `.github/workflows/guard-deploy-labels.yml` — reusable; consumer repos call it
   from `pr-checks` to fail PRs that introduce a cloud label on a host-contacting
-  deploy job. The v4 guard fetches the script from the `v4` tag (not `v1`) and
+  deploy job. From v4 on, the guard fetches the script from its own tag (not `v1`) and
   also fails gate-mode calls (any `deploy_transport` other than the literal
   `ssh`) without a literal lan-deploy `runner_label`, and `gated-deploy` jobs
   whose `runs-on` lacks a literal lan-deploy label. Gate checks scan every

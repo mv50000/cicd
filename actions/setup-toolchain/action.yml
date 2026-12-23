@@ -1,9 +1,72 @@
 name: Setup toolchain
-description: "Set up Docker buildx and log in to GHCR using GITHUB_TOKEN"
+description: >-
+  Give the job its own Docker client config, set up Docker buildx and log in to
+  GHCR using GITHUB_TOKEN. Must run before any other docker, buildx or login
+  step of the job: the post steps of earlier ones cannot clean up after it.
 
 runs:
   using: composite
   steps:
+    # Must stay the first step (ALL-1569). Runners on one machine often share a
+    # user, and so ~/.docker. There a parallel job's `buildx create --use`
+    # changes the current builder of this job, and its `docker login` or logout
+    # changes the registry credentials. The directory is in RUNNER_TEMP, which
+    # the runner empties when a job starts and ends, so the token does not stay
+    # on disk. Do not delete it in a step: the post steps of the actions below
+    # still need it to log out and to remove the builder.
+    - name: Use a Docker config of this job only
+      shell: bash
+      run: |
+        set -euo pipefail
+        buildx_shared=
+        if [[ "${DOCKER_CONFIG:-}" == "$RUNNER_TEMP"/* && -d "$DOCKER_CONFIG" ]]; then
+          # Already private: a second call must not drop the logins of the first.
+          config=$DOCKER_CONFIG
+        else
+          shared=${DOCKER_CONFIG:-${HOME:-}/.docker}
+          buildx_shared=$shared/buildx
+          config=$(mktemp -d "$RUNNER_TEMP/docker-config.XXXXXXXX")
+
+          # Plugins of the user (buildx, compose) are looked up in DOCKER_CONFIG.
+          # System-wide plugins are found without this. Copies, not links: an
+          # action that installs a plugin would write through a link.
+          for plugin in "$shared"/cli-plugins/docker-*; do
+            if [ -f "$plugin" ] && [ -r "$plugin" ] && [ -x "$plugin" ]; then
+              mkdir -p "$config/cli-plugins"
+              cp -L "$plugin" "$config/cli-plugins/"
+            fi
+          done
+
+          # A daemon that is selected with `docker context use` (e.g. rootless)
+          # must stay selected. DOCKER_HOST overrides contexts and stays as it is.
+          if [ -z "${DOCKER_HOST:-}" ] && [ -d "$shared/contexts" ]; then
+            context=$(docker context show)
+            if [ "$context" != default ]; then
+              cp -R "$shared/contexts" "$config/contexts"
+              echo "DOCKER_CONTEXT=$context" >> "$GITHUB_ENV"
+            fi
+          fi
+          # The default place of the TLS client certificates is DOCKER_CONFIG.
+          if [ -n "${DOCKER_TLS_VERIFY:-}" ] && [ -z "${DOCKER_CERT_PATH:-}" ]; then
+            echo "DOCKER_CERT_PATH=$shared" >> "$GITHUB_ENV"
+          fi
+          echo "DOCKER_CONFIG=$config" >> "$GITHUB_ENV"
+        fi
+
+        # BUILDX_CONFIG would override DOCKER_CONFIG for the builder state.
+        if [[ -n "${BUILDX_CONFIG:-}" && "$BUILDX_CONFIG" != "$RUNNER_TEMP"/* ]]; then
+          buildx_shared=$BUILDX_CONFIG
+          echo "BUILDX_CONFIG=$config/buildx" >> "$GITHUB_ENV"
+        fi
+
+        # The machine's BuildKit defaults (registry mirror, CA, parallelism).
+        # Nothing else of the buildx directory: the rest is the shared state.
+        if [ -n "$buildx_shared" ] && [ -f "$buildx_shared/buildkitd.default.toml" ]; then
+          mkdir -p "$config/buildx"
+          cp -L "$buildx_shared/buildkitd.default.toml" "$config/buildx/"
+        fi
+        echo "Docker config of this job: $config"
+
     - name: Set up QEMU
       uses: docker/setup-qemu-action@v3
 

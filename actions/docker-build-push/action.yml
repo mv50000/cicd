@@ -31,6 +31,14 @@ outputs:
 runs:
   using: composite
   steps:
+    # This action uses the caller's login, so it cannot switch the config itself.
+    - name: Check that the Docker config is private to the job
+      shell: bash
+      run: |
+        if [[ "${DOCKER_CONFIG:-}" != "$RUNNER_TEMP"/* ]]; then
+          echo "::warning::docker-build-push uses a Docker config outside RUNNER_TEMP. If runners on this machine share a user, parallel jobs can change it. Run mv50000/cicd/actions/setup-toolchain@v5 (or later) as the first docker step of the job."
+        fi
+
     - name: Compute tags
       id: compute
       shell: bash

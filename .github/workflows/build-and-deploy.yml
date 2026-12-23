@@ -1,6 +1,6 @@
 name: Build and Deploy
 
-# Split pipeline: the image is BUILT on a cloud runner (Blacksmith) and only
+# Split pipeline: the image is BUILT on build_runner (builder pool) and only
 # PULLED + restarted on a self-hosted runner that can reach the deploy host over
 # the LAN. This keeps heavy `docker build` / `cargo build` memory off the
 # Proxmox host (paperclip-01) — see RK9 chronic-overcommit fix.
@@ -15,8 +15,11 @@ name: Build and Deploy
 #                    No file sync, no remote shell. runner_label has no default in
 #                    this mode: it must name a lan-deploy runner.
 #
-# Internal action references are pinned to @v4 so that v4 never changes when
-# an older tag moves. v1, v2 and v3 are frozen.
+# Internal action references are pinned to @v5 so that v5 never changes when
+# an older tag moves. v1-v4 are frozen.
+#
+# The build job has its own DOCKER_CONFIG (v5, set by setup-toolchain), so
+# parallel builds on one machine do not share a builder or a registry login.
 
 on:
   workflow_call:
@@ -88,7 +91,7 @@ on:
         description: >-
           Self-hosted runner for the DEPLOY job ONLY. Must be able to reach
           deploy_host over SSH on the LAN. The build runs on build_runner
-          (Blacksmith), not here. ssh mode: self-hosted maps to
+          (builder pool by default), not here. ssh mode: self-hosted maps to
           [self-hosted, paperclip]. gate mode: no effective default; must be a
           lan-deploy label (lan-deploy or lan-deploy-<suffix>), used as
           [self-hosted, <label>].
@@ -139,7 +142,7 @@ jobs:
     steps:
       # Runs before anything else so a bad gate configuration fails here and
       # the deploy job is never queued. Inputs only: no deploy secrets are
-      # referenced in this (cloud) job (only GITHUB_TOKEN for the image push).
+      # referenced in this job (only GITHUB_TOKEN for the image push).
       # The gate job checks its secrets itself.
       - name: Validate deploy inputs
         env:
@@ -169,11 +172,11 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up toolchain
-        uses: mv50000/cicd/actions/setup-toolchain@v4
+        uses: mv50000/cicd/actions/setup-toolchain@v5
 
       - name: Build and push Docker image
         id: build
-        uses: mv50000/cicd/actions/docker-build-push@v4
+        uses: mv50000/cicd/actions/docker-build-push@v5
         with:
           image_name: ${{ inputs.image_name }}
           dockerfile: ${{ inputs.dockerfile }}
@@ -199,7 +202,7 @@ jobs:
 
       - name: SSH deploy to ${{ inputs.deploy_host }}
         id: deploy
-        uses: mv50000/cicd/actions/ssh-deploy@v4
+        uses: mv50000/cicd/actions/ssh-deploy@v5
         with:
           deploy_host: ${{ inputs.deploy_host }}
           deploy_user: ${{ inputs.deploy_user }}
@@ -212,7 +215,7 @@ jobs:
 
       - name: Wait for health
         id: health
-        uses: mv50000/cicd/actions/wait-for-health@v4
+        uses: mv50000/cicd/actions/wait-for-health@v5
         with:
           health_url: ${{ inputs.health_url }}
           timeout_s: ${{ inputs.health_timeout_s }}
@@ -222,7 +225,7 @@ jobs:
 
       - name: Auto-rollback on health failure
         if: steps.health.outputs.status == 'failed'
-        uses: mv50000/cicd/actions/ssh-deploy@v4
+        uses: mv50000/cicd/actions/ssh-deploy@v5
         with:
           deploy_host: ${{ inputs.deploy_host }}
           deploy_user: ${{ inputs.deploy_user }}
@@ -238,7 +241,7 @@ jobs:
         if: always() && env.SLACK_WEBHOOK_URL != ''
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
-        uses: mv50000/cicd/actions/slack-notify@v4
+        uses: mv50000/cicd/actions/slack-notify@v5
         with:
           company: ${{ inputs.company }}
           environment: ${{ inputs.environment }}
@@ -291,7 +294,7 @@ jobs:
       # to previous-tag, two versions back.
       - name: Gate deploy ${{ needs.build.outputs.image_tag }}
         id: deploy
-        uses: mv50000/cicd/actions/gated-deploy@v4
+        uses: mv50000/cicd/actions/gated-deploy@v5
         with:
           verb: deploy
           image_tag: ${{ needs.build.outputs.image_tag }}
@@ -303,7 +306,7 @@ jobs:
 
       - name: Wait for health (gate health verb)
         id: health
-        uses: mv50000/cicd/actions/gated-deploy@v4
+        uses: mv50000/cicd/actions/gated-deploy@v5
         with:
           verb: health
           gate_host: ${{ inputs.deploy_host }}
@@ -316,7 +319,7 @@ jobs:
       # previous-tag is the version that ran before this deploy.
       - name: Rollback on health failure (gate rollback verb)
         if: steps.health.outputs.status == 'failed' && steps.deploy.outputs.changed == 'true'
-        uses: mv50000/cicd/actions/gated-deploy@v4
+        uses: mv50000/cicd/actions/gated-deploy@v5
         with:
           verb: rollback
           gate_host: ${{ inputs.deploy_host }}
@@ -328,7 +331,7 @@ jobs:
         if: always() && env.SLACK_WEBHOOK_URL != ''
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
-        uses: mv50000/cicd/actions/slack-notify@v4
+        uses: mv50000/cicd/actions/slack-notify@v5
         with:
           company: ${{ inputs.company }}
           environment: ${{ inputs.environment }}
