@@ -129,6 +129,10 @@ class IsolationStepTest(unittest.TestCase):
                 fh.write("#!/bin/sh\n")
             os.chmod(os.path.join(plugins, name), mode)
         os.symlink("/nonexistent", os.path.join(plugins, "docker-dangling"))
+        os.makedirs(os.path.join(plugins, "docker-directory"))
+        with open(os.path.join(plugins, "docker-unreadable"), "w") as fh:
+            fh.write("x")
+        os.chmod(os.path.join(plugins, "docker-unreadable"), 0o111)
         linked = os.path.join(self.isolate(self.job())["DOCKER_CONFIG"], "cli-plugins")
         self.assertEqual(sorted(os.listdir(linked)), ["docker-buildx", "docker-compose"])
         self.assertTrue(os.access(os.path.join(linked, "docker-buildx"), os.X_OK))
@@ -154,6 +158,29 @@ class IsolationStepTest(unittest.TestCase):
         job = self.job(DOCKER_CONFIG=private, BUILDX_CONFIG="/shared/buildx")
         os.makedirs(private)
         self.assertEqual(self.isolate(job), {"BUILDX_CONFIG": private + "/buildx"})
+
+    def buildx_dir(self, path):
+        """A used buildx directory: machine defaults and the shared state."""
+        os.makedirs(os.path.join(path, "instances"))
+        for name in ("buildkitd.default.toml", "current", "instances/other"):
+            with open(os.path.join(path, name), "w") as fh:
+                fh.write("# " + path)
+
+    def assertOnlyDefaults(self, config, source):
+        self.assertEqual(os.listdir(os.path.join(config, "buildx")), ["buildkitd.default.toml"])
+        with open(os.path.join(config, "buildx", "buildkitd.default.toml")) as fh:
+            self.assertEqual(fh.read(), "# " + source)
+
+    def test_only_buildkit_defaults_are_copied_from_buildx(self):
+        source = os.path.join(self.shared, "buildx")
+        self.buildx_dir(source)
+        self.assertOnlyDefaults(self.isolate(self.job())["DOCKER_CONFIG"], source)
+
+    def test_buildkit_defaults_come_from_buildx_config_when_set(self):
+        self.buildx_dir(os.path.join(self.shared, "buildx"))
+        source = os.path.join(self.dir, "machine-buildx")
+        self.buildx_dir(source)
+        self.assertOnlyDefaults(self.isolate(self.job(BUILDX_CONFIG=source))["DOCKER_CONFIG"], source)
 
     def test_tls_client_certificates_stay_available(self):
         exported = self.isolate(self.job(DOCKER_HOST="tcp://x:2376", DOCKER_TLS_VERIFY="1"))

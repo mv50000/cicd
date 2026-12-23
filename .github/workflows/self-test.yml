@@ -37,6 +37,10 @@ jobs:
       packages: read
     steps:
       - uses: actions/checkout@v4
+      - name: Set BuildKit defaults of the machine
+        run: |
+          mkdir -p "$HOME/.docker/buildx"
+          printf '[worker.oci]\n  max-parallelism = 3\n' > "$HOME/.docker/buildx/buildkitd.default.toml"
       - uses: ./actions/setup-toolchain
       - name: Check the private Docker config
         run: |
@@ -44,6 +48,7 @@ jobs:
           docker buildx version
           docker compose version
           docker buildx inspect --bootstrap | grep -E '^Driver: +docker-container$'
+          docker exec "$(docker ps -q --filter name=buildx_buildkit_)" cat /etc/buildkit/buildkitd.toml | grep 'max-parallelism = 3'
           jq -e '.auths["ghcr.io"].auth' "$DOCKER_CONFIG/config.json" >/dev/null
           if grep -s ghcr.io "$HOME/.docker/config.json"; then echo "::error::login is in the shared config"; exit 1; fi
           printf 'FROM busybox\nRUN true\n' | docker buildx build --output type=cacheonly -

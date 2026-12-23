@@ -1,6 +1,6 @@
 name: Build and Deploy
 
-# Split pipeline: the image is BUILT on a cloud runner (Blacksmith) and only
+# Split pipeline: the image is BUILT on build_runner (builder pool) and only
 # PULLED + restarted on a self-hosted runner that can reach the deploy host over
 # the LAN. This keeps heavy `docker build` / `cargo build` memory off the
 # Proxmox host (paperclip-01) — see RK9 chronic-overcommit fix.
@@ -91,7 +91,7 @@ on:
         description: >-
           Self-hosted runner for the DEPLOY job ONLY. Must be able to reach
           deploy_host over SSH on the LAN. The build runs on build_runner
-          (Blacksmith), not here. ssh mode: self-hosted maps to
+          (builder pool by default), not here. ssh mode: self-hosted maps to
           [self-hosted, paperclip]. gate mode: no effective default; must be a
           lan-deploy label (lan-deploy or lan-deploy-<suffix>), used as
           [self-hosted, <label>].
@@ -142,7 +142,7 @@ jobs:
     steps:
       # Runs before anything else so a bad gate configuration fails here and
       # the deploy job is never queued. Inputs only: no deploy secrets are
-      # referenced in this (cloud) job (only GITHUB_TOKEN for the image push).
+      # referenced in this job (only GITHUB_TOKEN for the image push).
       # The gate job checks its secrets itself.
       - name: Validate deploy inputs
         env:

@@ -18,18 +18,20 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
+        buildx_shared=
         if [[ "${DOCKER_CONFIG:-}" == "$RUNNER_TEMP"/* && -d "$DOCKER_CONFIG" ]]; then
           # Already private: a second call must not drop the logins of the first.
           config=$DOCKER_CONFIG
         else
           shared=${DOCKER_CONFIG:-${HOME:-}/.docker}
+          buildx_shared=$shared/buildx
           config=$(mktemp -d "$RUNNER_TEMP/docker-config.XXXXXXXX")
 
           # Plugins of the user (buildx, compose) are looked up in DOCKER_CONFIG.
           # System-wide plugins are found without this. Copies, not links: an
           # action that installs a plugin would write through a link.
           for plugin in "$shared"/cli-plugins/docker-*; do
-            if [ -x "$plugin" ]; then
+            if [ -f "$plugin" ] && [ -r "$plugin" ] && [ -x "$plugin" ]; then
               mkdir -p "$config/cli-plugins"
               cp -L "$plugin" "$config/cli-plugins/"
             fi
@@ -53,7 +55,15 @@ runs:
 
         # BUILDX_CONFIG would override DOCKER_CONFIG for the builder state.
         if [[ -n "${BUILDX_CONFIG:-}" && "$BUILDX_CONFIG" != "$RUNNER_TEMP"/* ]]; then
+          buildx_shared=$BUILDX_CONFIG
           echo "BUILDX_CONFIG=$config/buildx" >> "$GITHUB_ENV"
+        fi
+
+        # The machine's BuildKit defaults (registry mirror, CA, parallelism).
+        # Nothing else of the buildx directory: the rest is the shared state.
+        if [ -n "$buildx_shared" ] && [ -f "$buildx_shared/buildkitd.default.toml" ]; then
+          mkdir -p "$config/buildx"
+          cp -L "$buildx_shared/buildkitd.default.toml" "$config/buildx/"
         fi
         echo "Docker config of this job: $config"
 
