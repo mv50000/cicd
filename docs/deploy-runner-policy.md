@@ -54,7 +54,7 @@ key is a forced-command key, so the runner never gets a shell on the host.
 - `scripts/check-deploy-labels.py <repo_dir>` — exit 1 on violation.
 - `.github/workflows/guard-deploy-labels.yml` — reusable; consumer repos call it
   from `pr-checks` to fail PRs that introduce a cloud label on a host-contacting
-  deploy job. The v4 guard fetches the script from the `v4` tag (not `v1`) and
+  deploy job. From v4 on, the guard fetches the script from its own tag (not `v1`) and
   also fails gate-mode calls (any `deploy_transport` other than the literal
   `ssh`) without a literal lan-deploy `runner_label`, and `gated-deploy` jobs
   whose `runs-on` lacks a literal lan-deploy label. Gate checks scan every

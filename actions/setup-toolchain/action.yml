@@ -1,9 +1,56 @@
 name: Setup toolchain
-description: "Set up Docker buildx and log in to GHCR using GITHUB_TOKEN"
+description: >-
+  Give the job its own Docker client config, set up Docker buildx and log in to
+  GHCR using GITHUB_TOKEN. Use it before any other docker step of the job.
 
 runs:
   using: composite
   steps:
+    # Must stay the first step (ALL-1569). Runners on one machine often share a
+    # user, and so ~/.docker. There a parallel job's `buildx create --use`
+    # changes the current builder of this job, and its `docker login` or logout
+    # changes the registry credentials. The directory is in RUNNER_TEMP, which
+    # the runner empties when a job starts and ends, so the token does not stay
+    # on disk. Do not delete it in a step: the post steps of the actions below
+    # still need it to log out and to remove the builder.
+    - name: Use a Docker config of this job only
+      shell: bash
+      run: |
+        set -euo pipefail
+        # Already private: a second call must not drop the logins of the first.
+        if [[ "${DOCKER_CONFIG:-}" == "$RUNNER_TEMP"/* && -d "$DOCKER_CONFIG" ]]; then
+          echo "Docker config of this job is already set: $DOCKER_CONFIG"
+          exit 0
+        fi
+        shared=${DOCKER_CONFIG:-$HOME/.docker}
+        config=$(mktemp -d "$RUNNER_TEMP/docker-config.XXXXXXXX")
+
+        # Plugins of the user (buildx, compose) are looked up in DOCKER_CONFIG.
+        # System-wide plugins are found without this.
+        for plugin in "$shared"/cli-plugins/docker-*; do
+          if [ -x "$plugin" ]; then
+            mkdir -p "$config/cli-plugins"
+            ln -s "$(realpath "$plugin")" "$config/cli-plugins/${plugin##*/}"
+          fi
+        done
+
+        # A daemon that is selected with `docker context use` (e.g. rootless)
+        # must stay selected. DOCKER_HOST overrides contexts and stays as it is.
+        if [ -z "${DOCKER_HOST:-}" ] && [ -d "$shared/contexts" ]; then
+          context=$(docker context show)
+          if [ "$context" != default ]; then
+            cp -R "$shared/contexts" "$config/contexts"
+            echo "DOCKER_CONTEXT=$context" >> "$GITHUB_ENV"
+          fi
+        fi
+
+        # BUILDX_CONFIG would override DOCKER_CONFIG for the builder state.
+        if [ -n "${BUILDX_CONFIG:-}" ]; then
+          echo "BUILDX_CONFIG=$config/buildx" >> "$GITHUB_ENV"
+        fi
+        echo "DOCKER_CONFIG=$config" >> "$GITHUB_ENV"
+        echo "Docker config of this job: $config"
+
     - name: Set up QEMU
       uses: docker/setup-qemu-action@v3
 

@@ -234,14 +234,16 @@ class GatePathStaticTest(unittest.TestCase):
         uses = [s["uses"] for s in job["steps"] if "uses" in s]
         self.assertTrue(uses)
         for ref in uses:
-            self.assertRegex(ref, r"^mv50000/cicd/actions/(gated-deploy|slack-notify)@v4$")
+            self.assertRegex(ref, r"^mv50000/cicd/actions/(gated-deploy|slack-notify)@v5$")
 
-    def test_workflow_pins_own_actions_to_v4(self):
+    def test_workflow_pins_own_actions_to_v5(self):
         for name in os.listdir(os.path.dirname(self.WORKFLOW)):
             with open(os.path.join(os.path.dirname(self.WORKFLOW), name)) as fh:
                 text = fh.read()
             for ref in re.findall(r"mv50000/cicd/actions/[\w-]+@(\S+)", text):
-                self.assertEqual(ref, "v4", name)
+                self.assertEqual(ref, "v5", name)
+            for ref in re.findall(r"cicd/refs/tags/([^/\s]+)/", text):
+                self.assertEqual(ref, "v5", name)
 
 
 if __name__ == "__main__":
