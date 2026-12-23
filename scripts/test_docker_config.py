@@ -17,6 +17,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 
@@ -28,7 +29,8 @@ except ImportError:  # pragma: no cover
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 STEP_NAME = "Use a Docker config of this job only"
 BASH = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c"]
-OWN_ENV = ("DOCKER_CONFIG", "DOCKER_HOST", "DOCKER_CONTEXT", "BUILDX_CONFIG", "BUILDX_BUILDER")
+OWN_ENV = ("DOCKER_CONFIG", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_TLS_VERIFY",
+           "DOCKER_CERT_PATH", "BUILDX_CONFIG", "BUILDX_BUILDER")
 
 
 def load(path):
@@ -130,6 +132,7 @@ class IsolationStepTest(unittest.TestCase):
         linked = os.path.join(self.isolate(self.job())["DOCKER_CONFIG"], "cli-plugins")
         self.assertEqual(sorted(os.listdir(linked)), ["docker-buildx", "docker-compose"])
         self.assertTrue(os.access(os.path.join(linked, "docker-buildx"), os.X_OK))
+        self.assertFalse(os.path.islink(os.path.join(linked, "docker-buildx")))
 
     def test_selected_context_is_kept(self):
         os.makedirs(os.path.join(self.shared, "contexts", "meta", "x"))
@@ -145,6 +148,21 @@ class IsolationStepTest(unittest.TestCase):
     def test_buildx_config_override_is_moved(self):
         exported = self.isolate(self.job(BUILDX_CONFIG="/shared/buildx"))
         self.assertEqual(exported["BUILDX_CONFIG"], exported["DOCKER_CONFIG"] + "/buildx")
+
+    def test_buildx_config_override_is_moved_when_config_is_already_private(self):
+        private = os.path.join(self.dir, "a", "own")
+        job = self.job(DOCKER_CONFIG=private, BUILDX_CONFIG="/shared/buildx")
+        os.makedirs(private)
+        self.assertEqual(self.isolate(job), {"BUILDX_CONFIG": private + "/buildx"})
+
+    def test_tls_client_certificates_stay_available(self):
+        exported = self.isolate(self.job(DOCKER_HOST="tcp://x:2376", DOCKER_TLS_VERIFY="1"))
+        self.assertEqual(exported["DOCKER_CERT_PATH"], self.shared)
+
+    def test_works_without_home(self):
+        job = self.job()
+        del job.env["HOME"]
+        self.assertIn("DOCKER_CONFIG", self.isolate(job))
 
 
 @unittest.skipIf(yaml is None, "PyYAML not installed")
@@ -236,6 +254,9 @@ class ParallelJobsTest(unittest.TestCase):
     def run_pair(self, a, b):
         """Job b builds and finishes while the build of job a is running."""
         build_a = a.start(*self.build_args(a, 15))
+        watchdog = threading.Timer(180, build_a.kill)
+        watchdog.start()
+        self.addCleanup(watchdog.cancel)
         log = []
         for line in build_a.stdout:
             log.append(line)

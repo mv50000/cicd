@@ -36,7 +36,7 @@ runs:
       shell: bash
       run: |
         if [[ "${DOCKER_CONFIG:-}" != "$RUNNER_TEMP"/* ]]; then
-          echo "::warning::docker-build-push uses a Docker config that parallel jobs on this machine can change. Run mv50000/cicd/actions/setup-toolchain@v5 (or later) as the first docker step of the job."
+          echo "::warning::docker-build-push uses a Docker config outside RUNNER_TEMP. If runners on this machine share a user, parallel jobs can change it. Run mv50000/cicd/actions/setup-toolchain@v5 (or later) as the first docker step of the job."
         fi
 
     - name: Compute tags

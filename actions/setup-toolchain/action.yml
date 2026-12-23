@@ -1,7 +1,8 @@
 name: Setup toolchain
 description: >-
   Give the job its own Docker client config, set up Docker buildx and log in to
-  GHCR using GITHUB_TOKEN. Use it before any other docker step of the job.
+  GHCR using GITHUB_TOKEN. Must run before any other docker, buildx or login
+  step of the job: the post steps of earlier ones cannot clean up after it.
 
 runs:
   using: composite
@@ -17,38 +18,43 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        # Already private: a second call must not drop the logins of the first.
         if [[ "${DOCKER_CONFIG:-}" == "$RUNNER_TEMP"/* && -d "$DOCKER_CONFIG" ]]; then
-          echo "Docker config of this job is already set: $DOCKER_CONFIG"
-          exit 0
-        fi
-        shared=${DOCKER_CONFIG:-$HOME/.docker}
-        config=$(mktemp -d "$RUNNER_TEMP/docker-config.XXXXXXXX")
+          # Already private: a second call must not drop the logins of the first.
+          config=$DOCKER_CONFIG
+        else
+          shared=${DOCKER_CONFIG:-${HOME:-}/.docker}
+          config=$(mktemp -d "$RUNNER_TEMP/docker-config.XXXXXXXX")
 
-        # Plugins of the user (buildx, compose) are looked up in DOCKER_CONFIG.
-        # System-wide plugins are found without this.
-        for plugin in "$shared"/cli-plugins/docker-*; do
-          if [ -x "$plugin" ]; then
-            mkdir -p "$config/cli-plugins"
-            ln -s "$(realpath "$plugin")" "$config/cli-plugins/${plugin##*/}"
-          fi
-        done
+          # Plugins of the user (buildx, compose) are looked up in DOCKER_CONFIG.
+          # System-wide plugins are found without this. Copies, not links: an
+          # action that installs a plugin would write through a link.
+          for plugin in "$shared"/cli-plugins/docker-*; do
+            if [ -x "$plugin" ]; then
+              mkdir -p "$config/cli-plugins"
+              cp -L "$plugin" "$config/cli-plugins/"
+            fi
+          done
 
-        # A daemon that is selected with `docker context use` (e.g. rootless)
-        # must stay selected. DOCKER_HOST overrides contexts and stays as it is.
-        if [ -z "${DOCKER_HOST:-}" ] && [ -d "$shared/contexts" ]; then
-          context=$(docker context show)
-          if [ "$context" != default ]; then
-            cp -R "$shared/contexts" "$config/contexts"
-            echo "DOCKER_CONTEXT=$context" >> "$GITHUB_ENV"
+          # A daemon that is selected with `docker context use` (e.g. rootless)
+          # must stay selected. DOCKER_HOST overrides contexts and stays as it is.
+          if [ -z "${DOCKER_HOST:-}" ] && [ -d "$shared/contexts" ]; then
+            context=$(docker context show)
+            if [ "$context" != default ]; then
+              cp -R "$shared/contexts" "$config/contexts"
+              echo "DOCKER_CONTEXT=$context" >> "$GITHUB_ENV"
+            fi
           fi
+          # The default place of the TLS client certificates is DOCKER_CONFIG.
+          if [ -n "${DOCKER_TLS_VERIFY:-}" ] && [ -z "${DOCKER_CERT_PATH:-}" ]; then
+            echo "DOCKER_CERT_PATH=$shared" >> "$GITHUB_ENV"
+          fi
+          echo "DOCKER_CONFIG=$config" >> "$GITHUB_ENV"
         fi
 
         # BUILDX_CONFIG would override DOCKER_CONFIG for the builder state.
-        if [ -n "${BUILDX_CONFIG:-}" ]; then
+        if [[ -n "${BUILDX_CONFIG:-}" && "$BUILDX_CONFIG" != "$RUNNER_TEMP"/* ]]; then
           echo "BUILDX_CONFIG=$config/buildx" >> "$GITHUB_ENV"
         fi
-        echo "DOCKER_CONFIG=$config" >> "$GITHUB_ENV"
         echo "Docker config of this job: $config"
 
     - name: Set up QEMU

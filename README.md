@@ -176,8 +176,8 @@ Saman koneen runnerit ajavat usein samana käyttäjänä ja jakavat `~/.docker`-
 
 v5:n `setup-toolchain` luo ensimmäisenä askeleena jobille oman kansion `$RUNNER_TEMP/docker-config.XXXXXXXX` (700) ja vie sen `DOCKER_CONFIG`-muuttujaan.
 
-- **Pluginit:** käyttäjän `~/.docker/cli-plugins`in pluginit (buildx, compose) linkitetään uuteen kansioon. Järjestelmän pluginit löytyvät ilman linkkiä.
-- **Daemon:** `docker context use`lla valittu konteksti (esim. rootless) säilyy. `DOCKER_HOST` toimii kuten ennen.
+- **Pluginit:** käyttäjän `~/.docker/cli-plugins`in pluginit (buildx, compose) kopioidaan uuteen kansioon. Järjestelmän pluginit löytyvät ilman kopiota.
+- **Daemon:** `docker context use`lla valittu konteksti (esim. rootless) säilyy. `DOCKER_HOST` ja sen TLS-varmenteet toimivat kuten ennen.
 - **Tunnus:** `docker/login-action` kirjautuu ulos jobin lopussa, ja runner tyhjentää `$RUNNER_TEMP`in jobin lopussa ja seuraavan alussa. Älä poista kansiota omassa askeleessa: actionien post-askeleet tarvitsevat sitä uloskirjautumiseen ja builderin poistoon.
 - **Muut asetukset eivät siirry:** jaetun `config.json`in tunnukset, `credHelpers`, `proxies` ja `cliPluginsExtraDirs` jäävät pois. Kirjaudu muihin rekistereihin `setup-toolchain`in jälkeen.
 
@@ -186,9 +186,9 @@ Deploy-jobit ja `rollback.yml` eivät aja dockeria runnerilla, joten ne eivät t
 ### Migraatio v5:een
 
 1. **`build-and-deploy.yml`, `pr-checks.yml`, `rollback.yml`, `guard-deploy-labels.yml` ja `isolation-probe.yml`:** vaihda tagi `@v5`:een. Inputit ja secretit ovat samat kuin v4:ssä. v2:sta ja v3:sta siirryttäessä lue myös [Migraatio v2 → v4](#migraatio-v2--v4).
-2. **`build_runner`:** oletus on v5:ssä `builder` (v2–v4: Blacksmith-pilvirunner). Anna label itse, jos repo ei saa käyttää builder-poolia.
-3. **Actionit suoraan omassa jobissa:** vaihda `setup-toolchain@v5` ja siirrä se ennen jobin ensimmäistä docker-, buildx- tai login-askelta. Ennen sitä tehty kirjautuminen ei ole enää voimassa. Oman `DOCKER_CONFIG`-askeleen voi poistaa. Jos kansio on jo `$RUNNER_TEMP`issa, `setup-toolchain` käyttää sitä.
-4. **Repo, joka käyttää v1:n prod freeze -tarkistusta (QUA-1509) suoraan tai v2- tai v3-workflow'n kautta:** älä vaihda `build-and-deploy.yml`ää v5:een. Pidä omissa jobeissa `docker-build-push` ja `ssh-deploy` tagissa `@v1`. Tarkistus ei ole mainissa eikä v5:ssä, ja se jäisi pois ilman virhettä. Vaihda vain `setup-toolchain@v5`: se toimii muiden actionien `@v1`-version kanssa.
+2. **Runnerit:** `build_runner`in oletus on v5:ssä `builder` (v2–v4: Blacksmith-pilvirunner, v1: build ajettiin `runner_label`-runnerilla). `secret-scan.yml`:n oletus on `["self-hosted","builder"]` (ennen `ubuntu-latest`). Anna label itse, jos repo ei saa käyttää builder-poolia.
+3. **Actionit suoraan omassa jobissa:** vaihda `setup-toolchain@v5` ja siirrä se ennen jobin ensimmäistä docker-, buildx- tai login-askelta. Ennen sitä tehty kirjautuminen ei ole enää voimassa, ja sen tunnus jää jobin jälkeen jaettuun `~/.docker/config.json`iin, koska post-askel kirjautuu ulos uudesta kansiosta. Samasta syystä aiemmin luotu buildx-builder jää poistamatta. Oman `DOCKER_CONFIG`-askeleen voi poistaa. Jos kansio on jo `$RUNNER_TEMP`issa, `setup-toolchain` käyttää sitä.
+4. **Repo, joka käyttää v1:n prod freeze -tarkistusta (QUA-1509) suoraan tai v2- tai v3-workflow'n kautta:** älä vaihda `build-and-deploy.yml`ää äläkä `rollback.yml`ää v5:een. Pidä omissa jobeissa `docker-build-push` ja `ssh-deploy` tagissa `@v1`. Tarkistus ei ole mainissa eikä v5:ssä, ja se jäisi pois ilman virhettä. Vaihda vain `setup-toolchain@v5`: se toimii muiden actionien `@v1`-version kanssa.
 
 Siirretty jobi on suojassa, vaikka koneen muut jobit käyttäisivät vielä vanhaa tagia.
 
